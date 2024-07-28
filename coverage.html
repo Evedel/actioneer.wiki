@@ -61,11 +61,15 @@
 				
 				<option value="file2">actioneer/internal/logging/logging.go (100.0%)</option>
 				
-				<option value="file3">actioneer/internal/processor/processor.go (100.0%)</option>
+				<option value="file3">actioneer/internal/notification/alertmanager.go (100.0%)</option>
 				
-				<option value="file4">actioneer/internal/state/state.go (100.0%)</option>
+				<option value="file4">actioneer/internal/notification/notification.go (100.0%)</option>
 				
-				<option value="file5">actioneer/internal/testing_helper/testing_helper.go (50.0%)</option>
+				<option value="file5">actioneer/internal/processor/processor.go (100.0%)</option>
+				
+				<option value="file6">actioneer/internal/state/state.go (100.0%)</option>
+				
+				<option value="file7">actioneer/internal/testing_helper/testing_helper.go (100.0%)</option>
 				
 				</select>
 			</div>
@@ -155,6 +159,7 @@ import (
 )
 
 var DefaultSubstitutionPrefix = "~"
+var DefaultAlertNameKey = "alertname"
 
 type Action struct {
         Name           string
@@ -166,6 +171,7 @@ type Config struct {
         Version            string
         Actions            []Action
         SubstitutionPrefix string
+        AlertNameKey           string
 }
 
 type IConfigReader interface {
@@ -213,6 +219,12 @@ func Read(icr IConfigReader, path string) (Config, error) <span class="cov8" tit
                 slog.Info("no substitution prefix defined, using default: " + DefaultSubstitutionPrefix)
                 config.SubstitutionPrefix = DefaultSubstitutionPrefix
         }</span>
+
+        <span class="cov8" title="1">if config.AlertNameKey == "" </span><span class="cov8" title="1">{
+                slog.Info("no alertname key defined, using default: " + DefaultAlertNameKey)
+                config.AlertNameKey = DefaultAlertNameKey
+        }</span>
+
         <span class="cov8" title="1">return config, nil</span>
 }
 
@@ -295,21 +307,46 @@ func Init(log_level string, writer io.Writer) (e error) <span class="cov8" title
 }
 </pre>
 		
-		<pre class="file" id="file3" style="display: none">package processor
+		<pre class="file" id="file3" style="display: none">package notification
 
 import (
-        "actioneer/internal/command"
-        "actioneer/internal/state"
         "encoding/json"
         "fmt"
         "log/slog"
-        "strings"
 )
 
-const alertNameLabel = "alertname"
+type AlertExternal struct {
+        Status string
+        Labels map[string]string
+}
+
+type NotificationExternal struct {
+        Alerts []AlertExternal
+}
+
+func ReadAlertmanagerNotification(bytes []byte) (NotificationExternal, error) <span class="cov8" title="1">{
+        slog.Debug("incomming bytes: " + fmt.Sprintf("%+v", string(bytes)))
+        var ne NotificationExternal
+        err := json.Unmarshal(bytes, &amp;ne)
+        if err != nil </span><span class="cov8" title="1">{
+                slog.Error("cannot unmarshal incomming bytes: " + fmt.Sprintf("%+v", string(bytes)))
+                slog.Error(err.Error())
+        }</span>
+        <span class="cov8" title="1">return ne, err</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package notification
+
+import (
+        "actioneer/internal/state"
+        "fmt"
+        "log/slog"
+)
 
 type Alert struct {
         Status string
+        Name string
         Labels map[string]string
 }
 
@@ -317,25 +354,56 @@ type Notification struct {
         Alerts []Alert
 }
 
-func ReadIncommingNotification(bytes []byte) (Notification, error) <span class="cov8" title="1">{
-        slog.Debug("incomming bytes: " + fmt.Sprintf("%+v", string(bytes)))
-        var notification Notification
-        err := json.Unmarshal(bytes, &amp;notification)
-        if err != nil </span><span class="cov8" title="1">{
-                slog.Error("cannot unmarshal incomming bytes: " + fmt.Sprintf("%+v", string(bytes)))
-                slog.Error(err.Error())
-        }</span>
-        <span class="cov8" title="1">return notification, err</span>
+func ToInternal(ne NotificationExternal, state state.State) Notification <span class="cov8" title="1">{
+        slog.Debug("Converting external notification to internal")
+
+        n := Notification{}
+        for _, ae := range ne.Alerts </span><span class="cov8" title="1">{
+                alertName, ok := getAlertName(ae, state.AlertNameKey)
+                if !ok </span><span class="cov8" title="1">{
+                        slog.Warn("no alert name label=[" + state.AlertNameKey + "], skipping=[" + fmt.Sprintf("%+v", ae)+"]")
+                        continue</span>
+                }
+                <span class="cov8" title="1">n.Alerts = append(n.Alerts, Alert{
+                        Status: ae.Status,
+                        Name: alertName,
+                        Labels: ae.Labels,
+                })
+                n.Alerts[len(n.Alerts)-1].Labels["status"] = ae.Status</span>
+        }
+        <span class="cov8" title="1">return n</span>
 }
 
-func CheckActionNeeded(state state.State, alert Alert) bool <span class="cov8" title="1">{
-        if alertName, ok := alert.Labels[alertNameLabel]; ok </span><span class="cov8" title="1">{
-                _, found := state.GetActionByAlertName(alertName)
-                if found &amp;&amp; (alert.Status == "firing") </span><span class="cov8" title="1">{
-                        return true
-                }</span>
-        }
-        <span class="cov8" title="1">slog.Debug("actions not found for alert=[" + fmt.Sprint(alert.Labels[alertNameLabel])+"]")
+func getAlertName(alert AlertExternal, alertNameKey string) (string, bool) <span class="cov8" title="1">{
+        slog.Debug("Getting alert name from external alert")
+
+        alertName := ""
+        ok := false
+        if alertName, ok = alert.Labels[alertNameKey]; !ok </span><span class="cov8" title="1">{
+                slog.Debug("no alert name label=[" + alertNameKey + "], skipping=[" + fmt.Sprintf("%+v", alert)+"]")
+        }</span>
+        <span class="cov8" title="1">return alertName, ok</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package processor
+
+import (
+        "actioneer/internal/command"
+        "actioneer/internal/notification"
+        "actioneer/internal/state"
+        "fmt"
+        "log/slog"
+        "strings"
+)
+
+func CheckActionNeeded(state state.State, alert notification.Alert) bool <span class="cov8" title="1">{
+        _, found := state.GetActionByAlertName(alert.Name)
+        if found &amp;&amp; (alert.Status == "firing") </span><span class="cov8" title="1">{
+                slog.Debug("action found for alert=[" + fmt.Sprint(alert.Name)+"]")
+                return true
+        }</span>
+        <span class="cov8" title="1">slog.Debug("actions not found for alert=[" + fmt.Sprint(alert.Name)+"]")
         return false</span>
 }
 
@@ -351,7 +419,7 @@ func CheckTemplateLabelsPresent(action state.Action, realLabelValues map[string]
         <span class="cov8" title="1">return nil</span>
 }
 
-func ExtractRealLabelValues(alert Alert) (map[string]string) <span class="cov8" title="1">{
+func ExtractRealLabelValues(alert notification.Alert) (map[string]string) <span class="cov8" title="1">{
         realLabelValues := make(map[string]string)
         for k, v := range alert.Labels </span><span class="cov8" title="1">{
                 realLabelValues[k] = v
@@ -367,7 +435,7 @@ func CompileCommandTemplate(action state.Action, realLabelValues map[string]stri
         <span class="cov8" title="1">return commandReady</span>
 }
 
-func TakeActions(shell command.ICommandRunner, state state.State, notification Notification, isDryRun bool) error <span class="cov8" title="1">{
+func TakeActions(shell command.ICommandRunner, state state.State, notification notification.Notification, isDryRun bool) error <span class="cov8" title="1">{
         slog.Debug("incomming notification=[" + fmt.Sprint(notification)+"]")
 
         if len(notification.Alerts) == 0 </span><span class="cov8" title="1">{
@@ -376,20 +444,11 @@ func TakeActions(shell command.ICommandRunner, state state.State, notification N
         }</span>
 
         <span class="cov8" title="1">for _, alert := range notification.Alerts </span><span class="cov8" title="1">{
-                if _, ok := alert.Labels[alertNameLabel]; !ok </span><span class="cov8" title="1">{
-                        slog.Error("no alert name label=[" + alertNameLabel + "], skipping=[" + fmt.Sprintf("%+v", alert)+"]")
+                if !CheckActionNeeded(state, alert) </span><span class="cov8" title="1">{
                         continue</span>
                 }
 
-                <span class="cov8" title="1">if !CheckActionNeeded(state, alert) </span><span class="cov8" title="1">{
-                        slog.Debug("skipping alert=[" + fmt.Sprintf("%+v", alert)+"] as no defined action found")
-                        continue</span>
-                }
-
-                <span class="cov8" title="1">alertName := alert.Labels[alertNameLabel]
-                slog.Debug("processing alert=[" + alertName+"]")
-
-                action, _ := state.GetActionByAlertName(alertName)
+                <span class="cov8" title="1">action, _ := state.GetActionByAlertName(alert.Name)
                 slog.Debug("command template=[" + fmt.Sprint(action.CommandTemplate)+"]")
 
                 realLabelValues := ExtractRealLabelValues(alert)
@@ -409,7 +468,7 @@ func TakeActions(shell command.ICommandRunner, state state.State, notification N
 }
 </pre>
 		
-		<pre class="file" id="file4" style="display: none">package state
+		<pre class="file" id="file6" style="display: none">package state
 
 import (
         "actioneer/internal/config"
@@ -425,6 +484,7 @@ type Action struct {
 
 type State struct {
         SubstitutionPrefix string
+        AlertNameKey           string
         Actions            []Action
 }
 
@@ -439,6 +499,7 @@ func InitTemplateKeys(template string, substitutionPrefix string) (templateKeys 
 
 func InitState(config config.Config) (state State) <span class="cov8" title="1">{
         state.SubstitutionPrefix = config.SubstitutionPrefix
+        state.AlertNameKey = config.AlertNameKey
         for _, action := range config.Actions </span><span class="cov8" title="1">{
                 state.Actions = append(state.Actions, Action{
                         Name: action.Name,
@@ -460,33 +521,50 @@ func (s State) GetActionByAlertName(alertname string) (action Action, found bool
 }
 </pre>
 		
-		<pre class="file" id="file5" style="display: none">package testing_helper
+		<pre class="file" id="file7" style="display: none">package testing_helper
 
 import (
+        "actioneer/internal/state"
         "strings"
-        "testing"
 )
 
-func AssertNil(t *testing.T, err error) <span class="cov8" title="1">{
-        if err != nil </span><span class="cov0" title="0">{
+type Dict map[string]string
+
+type Itesting interface {
+        Error(args ...interface{})
+        Errorf(format string, args ...interface{})
+}
+
+func GetState(options map[string]string) state.State <span class="cov8" title="1">{
+        alertNameKey := "alertname"
+        if options["alertname"] != "" </span><span class="cov8" title="1">{
+                alertNameKey = options["alertname"]
+        }</span>
+        <span class="cov8" title="1">return state.State{
+                AlertNameKey: alertNameKey,
+        }</span>
+}
+
+func AssertNil(t Itesting, err error) <span class="cov8" title="1">{
+        if err != nil </span><span class="cov8" title="1">{
                 t.Error("expected no error, got: " + err.Error())
         }</span>
 }
 
-func AssertNotNil(t *testing.T, err error) <span class="cov8" title="1">{
-        if err == nil </span><span class="cov0" title="0">{
+func AssertNotNil(t Itesting, err error) <span class="cov8" title="1">{
+        if err == nil </span><span class="cov8" title="1">{
                 t.Error("expected error, got nil")
         }</span>
 }
 
-func AssertEqual(t *testing.T, expected, actual interface{}) <span class="cov8" title="1">{
-        if expected != actual </span><span class="cov0" title="0">{
+func AssertEqual(t Itesting, expected, actual interface{}) <span class="cov8" title="1">{
+        if expected != actual </span><span class="cov8" title="1">{
                 t.Errorf("expected %+v, got %+v", expected, actual)
         }</span>
 }
 
-func AssertStringContains(t *testing.T, expected, actual string) <span class="cov8" title="1">{
-        if !strings.Contains(actual, expected) </span><span class="cov0" title="0">{
+func AssertStringContains(t Itesting, expected, actual string) <span class="cov8" title="1">{
+        if !strings.Contains(actual, expected) </span><span class="cov8" title="1">{
                 t.Errorf("expected string to contain '%s', got '%s'", expected, actual)
         }</span>
 }
