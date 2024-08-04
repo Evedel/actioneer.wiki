@@ -59,17 +59,19 @@
 				
 				<option value="file1">actioneer/internal/config/config.go (100.0%)</option>
 				
-				<option value="file2">actioneer/internal/logging/logging.go (100.0%)</option>
+				<option value="file2">actioneer/internal/healthz/healthz.go (100.0%)</option>
 				
-				<option value="file3">actioneer/internal/notification/alertmanager.go (100.0%)</option>
+				<option value="file3">actioneer/internal/logging/logging.go (100.0%)</option>
 				
-				<option value="file4">actioneer/internal/notification/notification.go (100.0%)</option>
+				<option value="file4">actioneer/internal/notification/alertmanager.go (100.0%)</option>
 				
-				<option value="file5">actioneer/internal/processor/processor.go (100.0%)</option>
+				<option value="file5">actioneer/internal/notification/notification.go (100.0%)</option>
 				
-				<option value="file6">actioneer/internal/state/state.go (100.0%)</option>
+				<option value="file6">actioneer/internal/processor/processor.go (100.0%)</option>
 				
-				<option value="file7">actioneer/internal/testing_helper/testing_helper.go (100.0%)</option>
+				<option value="file7">actioneer/internal/state/state.go (100.0%)</option>
+				
+				<option value="file8">actioneer/internal/testing_helper/testing_helper.go (100.0%)</option>
 				
 				</select>
 			</div>
@@ -269,7 +271,21 @@ func IsValid(config Config) (result bool) <span class="cov8" title="1">{
 }
 </pre>
 		
-		<pre class="file" id="file2" style="display: none">package logging
+		<pre class="file" id="file2" style="display: none">package healthz
+
+import (
+        "log/slog"
+        "net/http"
+)
+
+func ServeHTTP(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        slog.Debug("/healthz request")
+        w.WriteHeader(http.StatusOK)
+        w.Write([]byte("ok"))
+}</span>
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package logging
 
 import (
         "errors"
@@ -307,7 +323,7 @@ func Init(log_level string, writer io.Writer) (e error) <span class="cov8" title
 }
 </pre>
 		
-		<pre class="file" id="file3" style="display: none">package notification
+		<pre class="file" id="file4" style="display: none">package notification
 
 import (
         "encoding/json"
@@ -336,7 +352,7 @@ func ReadAlertmanagerNotification(bytes []byte) (NotificationExternal, error) <s
 }
 </pre>
 		
-		<pre class="file" id="file4" style="display: none">package notification
+		<pre class="file" id="file5" style="display: none">package notification
 
 import (
         "actioneer/internal/state"
@@ -386,7 +402,7 @@ func getAlertName(alert AlertExternal, alertNameKey string) (string, bool) <span
 }
 </pre>
 		
-		<pre class="file" id="file5" style="display: none">package processor
+		<pre class="file" id="file6" style="display: none">package processor
 
 import (
         "actioneer/internal/command"
@@ -468,7 +484,7 @@ func TakeActions(shell command.ICommandRunner, state state.State, notification n
 }
 </pre>
 		
-		<pre class="file" id="file6" style="display: none">package state
+		<pre class="file" id="file7" style="display: none">package state
 
 import (
         "actioneer/internal/config"
@@ -521,7 +537,7 @@ func (s State) GetActionByAlertName(alertname string) (action Action, found bool
 }
 </pre>
 		
-		<pre class="file" id="file7" style="display: none">package testing_helper
+		<pre class="file" id="file8" style="display: none">package testing_helper
 
 import (
         "actioneer/internal/state"
